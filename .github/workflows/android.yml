@@ -1,0 +1,69 @@
+name: Build Android
+run-name: Build Android
+
+on:
+  workflow_dispatch:
+    inputs:
+      split-per-abi:
+        description: 'Build one APK per ABI (arm64-v8a / armeabi-v7a / x86_64) instead of one universal APK'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  Build_Android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      # AGP 9.x / Gradle 9.x require JDK 17 or newer.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+          cache-dependency-path: android/gradle/wrapper/gradle-wrapper.properties
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.2'
+          architecture: x64
+
+      # Matches ndkVersion in android/app/build.gradle. AGP would download it by
+      # itself, but installing it up front keeps the build log readable.
+      - name: Install NDK
+        run: |
+          if ! command -v sdkmanager > /dev/null; then
+            echo "sdkmanager not found, AGP will fetch the NDK automatically"
+            exit 0
+          fi
+          yes | sdkmanager --install "ndk;28.0.13004108" > /dev/null
+
+      - run: flutter pub get
+
+      # No keystore is configured. android/app/build.gradle falls back to the
+      # auto-generated debug keystore, so the release APK is installable as-is.
+      - name: Build release APK
+        run: |
+          FLAGS=""
+          if [ "${{ inputs.split-per-abi }}" = "true" ]; then
+            FLAGS="--split-per-abi"
+          fi
+          flutter build apk --release $FLAGS
+
+      - name: List build outputs
+        run: ls -lh build/app/outputs/flutter-apk/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pica-comic-release-apk${{ inputs.split-per-abi == true && '-per-abi' || '' }}
+          path: build/app/outputs/flutter-apk/*.apk
+          if-no-files-found: error
