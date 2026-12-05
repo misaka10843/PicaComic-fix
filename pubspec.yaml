@@ -77,7 +77,9 @@ dependencies:
       url: https://github.com/wgh136/zip_flutter
       ref: 64bb624
   collection: ^1.18.0
-  window_manager:
+  # 0.7.x is a rewrite on nativeapi; the app uses the pre-0.5 API.
+  # 0.4.2 is the version the upstream lock file pins.
+  window_manager: ^0.4.2
   pdf: ^3.10.8
   flutter_qjs:
     git:
