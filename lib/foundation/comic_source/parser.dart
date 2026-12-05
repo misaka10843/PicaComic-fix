@@ -73,7 +73,8 @@ class ComicSourceParser {
     }
   }
 
-  Future<ComicSource> parse(String js, String filePath) async {
+  Future<ComicSource> parse(String js, String filePath,
+      {bool allowBundledJm = true}) async {
     js = js.replaceAll("\r\n", "\n");
     var line1 = js.split('\n')
         .firstWhereOrNull((element) => element.trim().startsWith("class "));
@@ -96,6 +97,14 @@ class ComicSourceParser {
         ?? (throw ComicSourceParseException('version is required'));
     var minAppVersion = JsEngine().runCode("this['temp'].minAppVersion");
     var url = JsEngine().runCode("this['temp'].url");
+    // Apply the bundled Android fixes only to the reviewed official revision.
+    // Keep the installed file and its account/settings data intact.
+    if (allowBundledJm && key == 'jm' && version == '2.0.0' &&
+        (url == 'https://raw.githubusercontent.com/ccbkv/pica_configs/refs/heads/master/jm.js' ||
+         url == 'https://raw.githubusercontent.com/ccbkv/pica_configs/master/jm.js')) {
+      return parse(await rootBundle.loadString('assets/comic_sources/jm.js'), filePath,
+          allowBundledJm: false);
+    }
     var matchBriefIdRegex = JsEngine().runCode("this['temp'].comic.matchBriefIdRegex");
     var idMatcherStr = JsEngine().runCode("this['temp'].idMatcher") ??
         JsEngine().runCode("this['temp'].comic?.idMatcher");

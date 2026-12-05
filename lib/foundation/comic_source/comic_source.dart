@@ -7,6 +7,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:html/parser.dart' as html;
 import 'package:pica_comic/components/components.dart';
 import 'package:pica_comic/foundation/app.dart';

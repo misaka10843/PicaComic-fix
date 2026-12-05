@@ -1711,7 +1711,8 @@ class _DownloadPageState extends State<DownloadPage> {
     }
 
     // 添加排序和下载管理器按钮
-    if (!logic.selecting && !logic.searchMode) {
+    if (!logic.selecting &&
+        !(logic.searchMode || logic.tagSearchMode || logic.categorySearchMode)) {
       actions.add(
         buildActionIcon(
             tooltip: "排序".tl,

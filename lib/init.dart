@@ -134,7 +134,7 @@ Future<void> init() async {
     await Future.wait([
       downloadManager.init(),
       NhentaiNetwork().init(),
-      JmNetwork().init(),
+      if (ComicSource.find('jm')?.isBuiltIn == true) JmNetwork().init(),
       LocalFavoritesManager().init(),
       HistoryManager().init(),
       TranslationStore().init(),

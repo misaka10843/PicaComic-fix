@@ -2433,6 +2433,18 @@ class _SliverComicSourceState extends State<_SliverComicSource> {
           source.data['settings'][key] = value;
         }
         source.saveData();
+        if (source.key == 'jm' &&
+            const ['autoSelectStreams', 'apiDomain', 'imageStream'].contains(key)) {
+          () async {
+            try {
+              await JsEngine().runCode(
+                  'ComicSource.sources.jm.onNetworkSettingChanged?.(${jsonEncode(key)})');
+            } catch (e, s) {
+              log('$e\n$s', 'JM network settings', LogLevel.error);
+              showToast(message: e.toString());
+            }
+          }();
+        }
       }
 
       try {

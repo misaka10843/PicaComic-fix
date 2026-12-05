@@ -952,7 +952,8 @@ class LocalFavoritesManager {
     if (rows == null) {
       throw Exception("Table '$folder' does not exist");
     }
-    if (rows.any((row) => row['target'] == comic.target)) {
+    if (rows.any((row) => row['target'] == comic.target &&
+        comic.type._compatibleKeys.contains(row['type']))) {
       return;
     }
     final displayOrder = order ??
@@ -1060,8 +1061,15 @@ class LocalFavoritesManager {
   }
 
   void checkAndDeleteCover(FavoriteItem item) async {
-    if ((await find(item.target, item.type)).isEmpty) {
-      (await getCover(item)).deleteSync();
+    try {
+      if ((await find(item.target, item.type)).isEmpty) {
+        // Only delete an existing cached cover; do not download it for deletion.
+        final hash = md5.convert(utf8.encode(item.coverPath)).toString();
+        final cover = File('${App.dataPath}/favoritesCover/$hash.jpg');
+        if (await cover.exists()) await cover.delete();
+      }
+    } catch (e, s) {
+      Log.error('LocalFavorites', 'Failed to delete cached cover: $e\n$s');
     }
   }
 

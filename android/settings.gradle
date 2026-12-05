@@ -11,6 +11,9 @@ pluginManagement {
     includeBuild("${settings.ext.flutterSdkPath}/packages/flutter_tools/gradle")
 
     repositories {
+        maven { url 'https://maven.aliyun.com/repository/google' }
+        maven { url 'https://maven.aliyun.com/repository/public' }
+        maven { url 'https://maven.aliyun.com/repository/gradle-plugin' }
         google()
         mavenCentral()
         gradlePluginPortal()
@@ -19,9 +22,18 @@ pluginManagement {
 
 plugins {
     id "dev.flutter.flutter-plugin-loader" version "1.0.0"
-    id "com.android.application" version "8.12.0" apply false
-    id "org.jetbrains.kotlin.android" version "2.2.10" apply false
-    id "org.jetbrains.kotlin.plugin.compose" version "2.2.10" apply false
+    id "com.android.application" version "9.1.1" apply false
+    id "org.jetbrains.kotlin.android" version "2.4.10" apply false
+    id "org.jetbrains.kotlin.plugin.compose" version "2.4.10" apply false
 }
 
 include ":app"
+
+def webViewAndroid = findProject(':flutter_inappwebview_android')
+if (webViewAndroid != null) {
+    // A supplementary build file preserves the cached plugin's original file
+    // and source-relative paths, including when Pub's cache is on another drive.
+    def overrideFile = new File(webViewAndroid.projectDir, 'pica-agp9.gradle')
+    overrideFile.bytes = file('plugin_overrides/flutter_inappwebview_android.gradle').bytes
+    webViewAndroid.buildFileName = overrideFile.name
+}

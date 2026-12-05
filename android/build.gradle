@@ -1,9 +1,23 @@
-import org.jetbrains.kotlin.gradle.tasks.AbstractKotlinCompile
-
 allprojects {
-    tasks.withType(AbstractKotlinCompile).configureEach {
+    buildscript {
+        repositories {
+            maven { url 'https://maven.aliyun.com/repository/google' }
+            maven { url 'https://maven.aliyun.com/repository/public' }
+        }
+        configurations.classpath.resolutionStrategy.eachDependency { details ->
+            if (details.requested.group == 'com.android.tools.build' &&
+                    details.requested.name == 'gradle') {
+                details.useVersion '9.1.1'
+            }
+            if (details.requested.group == 'org.jetbrains.kotlin' &&
+                    details.requested.name == 'kotlin-gradle-plugin') {
+                details.useVersion '2.4.10'
+            }
+        }
     }
     repositories {
+        maven { url 'https://maven.aliyun.com/repository/google' }
+        maven { url 'https://maven.aliyun.com/repository/public' }
         google()
         mavenCentral()
     }
@@ -19,6 +33,14 @@ allprojects {
 ext.onnxRuntimeAndroidVersion = "1.22.0"
 
 subprojects {
+    plugins.withId('com.android.library') {
+        android.buildFeatures.buildConfig = true
+        android.ndkVersion = '28.0.13004108'
+        androidComponents.finalizeDsl { dsl ->
+            dsl.ndkVersion = '28.0.13004108'
+            dsl.compileSdk = 36
+        }
+    }
     configurations.configureEach {
         resolutionStrategy.eachDependency { details ->
             if (details.requested.group == "com.microsoft.onnxruntime"
