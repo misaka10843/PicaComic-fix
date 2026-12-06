@@ -55,3 +55,48 @@
 WebView 依赖的固定版本需要 AGP 9 ProGuard 配置适配，补充脚本保存在 `android/plugin_overrides/`，通过额外构建文件加载，保留依赖原始构建文件和源码。其他插件统一构建工具版本、NDK 28.0 和 compileSdk 36。
 
 本地已经进入 Java/Kotlin 编译，但未得到 APK。失败证据包括：C/D 盘跨盘导致 Kotlin 增量缓存无法使用相对路径，以及本机 WebView Pub 缓存缺少若干 Git 版本中存在的 Java 文件。禁用 Kotlin 增量编译以规避跨盘问题；Linux CI 将重新获取固定版本依赖。没有完成真机验收，也不能将本地编译尝试记为构建成功。
+
+## Release 启动闪退修复（2026-12-06）
+
+在 MuMu（Android 15 / API 35，x86_64）安装原本地 release APK，复现进程在 Flutter 界面出现前退出。`AndroidRuntime` 报错链为 `InitializationProvider → WorkManagerInitializer → Failed to create an instance of class androidx.work.impl.WorkDatabase.canonicalName`。
+
+原构建的 R8 `usage.txt` 明确列出 `androidx.work.impl.WorkDatabase_Impl` 的 `public void <init>()` 被删除。Room 通过反射实例化生成的数据库类，构造函数被裁剪导致启动失败。在 `android/app/proguard-rules.pro` 精确保留该类及其公开无参构造函数，并在 release 构建中加载规则。
+
+验证结果：
+
+- 重新执行 `flutter build apk --release --no-pub` 成功，保留 release 裁剪。
+- 新 mapping 中存在 `WorkDatabase_Impl.<init>()`。
+- 安装修复 APK 后正常完成首次引导、进入主页。
+- 处理首次通知授权弹窗后，连续三次强制停止再启动，PID 分别为 3630、3756、3883；各观察 5 秒，进程存活且对应 crash buffer 为空，最终前台为 `MainActivity`。
+- 原始复现日志、冷启动记录及截图保存在忽略的 `build/diagnostics/` 下；此结果属于 MuMu 验证，不代表 ARM 真机完整功能验收。
+
+当次启动修复构建的 SHA-256：`A41025E31FEF53ACA14164A45B7A9508DF009097DE553842100C20D9E9F5AC19`。后续构建会更新同一 APK 输出路径。
+
+## API 域名更新立即失败修复（2026-12-06）
+
+MuMu 复现“更新 API 域名”约一秒内弹出失败。应用日志显示两个发布地址都进入 `Network.get`，但 Dio 的 Cookie 拦截器在发出请求前初始化 SQLite 失败：`libsqlite3.so` 无法加载。旧 APK 的 ARM64、ARMv7 和 x86_64 三个架构均没有此原生库。
+
+原因是 `sqlite3_flutter_libs: any` 解析到了 `0.6.0+eol`，该版本已移除原生库打包功能，而项目仍使用 `sqlite3 2.1.0`。固定到 `sqlite3_flutter_libs 0.5.42`，并同步锁文件。参见[包的发布说明](https://pub.dev/packages/sqlite3_flutter_libs/changelog)。
+
+域名更新弹窗增加获取来源、耗时和失败阶段；失败会展示每个发布地址的 HTTP、连接或解密/解析原因。域名应用成功后，图片 `/setting` 请求失败单独提示“API 域名已更新，图片分流刷新失败”，保留已更新的域名。
+
+验证：
+
+- 本地 release 构建成功，三个架构都包含 `libsqlite3.so`。
+- MuMu 启动自动获取成功，返回四个域名，日志耗时 1232 ms。
+- 手动更新弹窗显示“更新成功”，返回四个域名，耗时 357 ms；截图及日志位于 `build/diagnostics/mumu-domain-success.png`、`mumu-domain-fixed-app-log.txt`。
+- 新增请求失败和无效域名列表的诊断测试、图片接口失败不撤销域名更新的测试；17 项脚本测试通过。
+- Action 增加脚本测试与 APK 原生库检查：对每个包含 `libflutter.so` 的架构确认同时包含 `libsqlite3.so`。尚未在远端执行新增步骤。
+
+实际观察到 `www.cdnutc.club/setting` 仍可能返回 HTTP 500；这属于获取域名之后的分流接口错误，未据此宣称所有 API 分流均健康。
+
+最终 APK 再次安装验证：自动获取耗时 870 ms、手动获取耗时 179 ms，均返回四个域名；最终截图为 `build/diagnostics/mumu-domain-final-success.png`。最终 APK 的 SHA-256：`55973DBE1F60C433E2A94AD928F9037D058BC89EC45C4560648BE8064611A4DD`。
+# JM 网页列表标签（2026-12-06）
+
+分类、排行榜和搜索改为读取 JM 网页列表，直接解析每张卡片的 `.tags a`，不再为标签逐本请求 `/album`。网页域名从 `https://jmcomicgo.org` 发布页获取，缓存 24 小时，优先使用上次成功的分流；失败时尝试其他分流并刷新一次发布页。源设置中可填写网页域名覆盖自动选择。
+
+所有 API 列表（包括首页推荐、收藏、每周必看和相关推荐）也已取消详情补查，旧的 `completeListTags` 配置不再生效。这些列表仅使用接口自身返回的标签或一小时内的已有缓存；接口缺少标签时不能保证标签屏蔽完整。详情、账号和阅读仍使用原 API。网页验证页或结构变化会显示错误，不回退到逐本补查。
+
+验证：20 项 Node 测试通过，覆盖 80 张卡片单次请求、标签与 HTML 实体、排序与关键词编码、分页、发布页缓存、镜像切换，以及旧配置不会请求详情。已保存的真实分类和搜索 HTML 均解析出 80 张带标签的卡片（其中 AI 标签分别为 21、68 张）。
+
+MuMu Android 15 实测：release APK 可正常冷启动，搜索 AI 返回 80 张卡片，JS 日志确认网页列表解析成功，UI 层可读到 AI绘图、AI繪圖 标签。当前 API 图片分流偶发 Connection reset，封面仍可能失败，未将其混淆为列表标签加载失败。Cosplay、3D、禁漫漢化組入口使用网页关键词搜索；首页推荐的数字分类标识继续使用 API，避免将其误当成网页分类路径。

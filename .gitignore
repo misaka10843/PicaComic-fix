@@ -33,6 +33,7 @@ migrate_working_dir/
 .pub-cache/
 .pub/
 /build/
+**/node_modules/
 /android/build/
 
 # Symbolication related
@@ -46,3 +47,5 @@ app.*.map.json
 /android/app/profile
 /android/app/release
 .vscode/
+.workbuddy-ai/memory/MEMORY.md
+.workbuddy-ai/memory/2026-12-05.md

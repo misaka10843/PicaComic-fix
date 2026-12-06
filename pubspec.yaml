@@ -71,7 +71,8 @@ dependencies:
       ref: main
   dio_http2_adapter: 2.3.1+1
   sqlite3: 2.1.0
-  sqlite3_flutter_libs: any
+  # sqlite3 2.x needs the native library; 0.6.x intentionally bundles none.
+  sqlite3_flutter_libs: 0.5.42
   zip_flutter:
     git:
       url: https://github.com/wgh136/zip_flutter

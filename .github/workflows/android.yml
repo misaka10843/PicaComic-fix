@@ -49,6 +49,15 @@ jobs:
 
       - run: flutter pub get
 
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '10.30.3'
+
+      - run: pnpm --dir test install --frozen-lockfile
+
+      - name: Test JM source
+        run: node --test test/jm_source_test.cjs
+
       # No keystore is configured. android/app/build.gradle falls back to the
       # auto-generated debug keystore, so the release APK is installable as-is.
       - name: Build release APK
@@ -61,6 +70,25 @@ jobs:
 
       - name: List build outputs
         run: ls -lh build/app/outputs/flutter-apk/
+
+      - name: Verify SQLite native libraries
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          apks = list(Path('build/app/outputs/flutter-apk').glob('*.apk'))
+          assert apks, 'No APK was generated'
+          for apk in apks:
+              with ZipFile(apk) as archive:
+                  names = set(archive.namelist())
+              abis = {name.split('/')[1] for name in names
+                      if name.startswith('lib/') and name.endswith('/libflutter.so')}
+              assert abis, f'{apk}: Flutter native library is missing'
+              missing = sorted(abi for abi in abis if f'lib/{abi}/libsqlite3.so' not in names)
+              assert not missing, f'{apk}: SQLite native library is missing for {missing}'
+              print(f'{apk.name}: SQLite verified for {", ".join(sorted(abis))}')
+          PY
 
       - uses: actions/upload-artifact@v4
         with:

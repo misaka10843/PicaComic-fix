@@ -205,19 +205,28 @@ class JM extends ComicSource {
         let servers = []
         let domains = []
         let res = null;
+        const attempts = []
         for (const url of [
             'https://rup4a04-c02.tos-cn-hongkong.bytepluses.com/newsvr-2025.txt',
             'https://rup4a04-c01.tos-ap-southeast-1.bytepluses.com/newsvr-2025.txt'
         ]) {
+            const started = Date.now()
+            let stage = '请求'
             try {
                 res = await this.bounded(Network.get(url, this.baseHeaders))
-                if (res.status !== 200) continue
+                if (res.status !== 200) throw new Error(`HTTP ${res.status}`)
+                stage = '解密/解析'
                 const json = JSON.parse(this.convertData(res.body, domainSecret))
                 servers = [...new Set((json.Server ?? []).filter(domain =>
                     typeof domain === 'string' && /^[a-z0-9.-]+$/i.test(domain)))].slice(0, 4)
-                if (servers.length) break
+                if (!servers.length) throw new Error('响应中没有有效 API 域名')
+                attempts.push(`${url}\n获取成功（${Date.now() - started} ms）`)
+                console.log(`JM API 域名更新成功: ${url}, ${servers.length} 个域名, ${Date.now() - started} ms`)
+                break
             } catch (error) {
-                console.error(`JM 域名发布地址不可用: ${error}`)
+                const reason = `${url}\n${stage}失败（${Date.now() - started} ms）: ${String(error)}`
+                attempts.push(reason)
+                console.error(`JM 域名发布地址不可用: ${reason}`)
             }
         }
         if (servers.length === 0) {
@@ -231,6 +240,7 @@ class JM extends ComicSource {
             message = message + `線路${i + 1}:  ${servers[i]}\n\n`
             domains.push(servers[i])
         }
+        message += `\n${title === '更新成功' ? '获取来源' : '失败原因'}:\n${attempts.join('\n\n')}`
         if (showConfirmDialog) {
             await this.ui.showDialog(
                 title,
@@ -247,7 +257,13 @@ class JM extends ComicSource {
                             this.saveData('apiDomains', domains)
                             this.selectedApiIndex = undefined
                             if (this.loadSetting('autoSelectStreams')) await this.measureStreams(true)
-                            else await this.refreshImgUrl(true)
+                            else {
+                                try { await this.refreshImgUrl(true) }
+                                catch (error) {
+                                    console.error(`JM API 域名已更新，图片域名刷新失败: ${error}`)
+                                    this.ui.showMessage(`API 域名已更新，图片分流刷新失败: ${String(error)}`)
+                                }
+                            }
                         }
                     }
                 ]
@@ -363,29 +379,108 @@ class JM extends ComicSource {
     }
 
     async parseComics(items) {
-        const result = new Array(items.length)
-        let next = 0
-        await Promise.all(Array.from({ length: Math.min(4, items.length) }, async () => {
-            while (next < items.length) {
-                const index = next++
-                const item = items[index]
-                let tags = this.normalizeTags(item.tags ?? item.tag_list ?? item.tag)
-                if (!tags.length && this.loadSetting('completeListTags')) {
-                    const cached = this.tagCache.get(String(item.id))
-                    if (cached && Date.now() - cached.time < 3600000) tags = cached.tags
-                    else {
-                        try {
-                            const data = JSON.parse(await this.get(`${this.baseUrl}/album?id=${encodeURIComponent(item.id)}`))
-                            tags = this.normalizeTags(data.tags)
-                            this.tagCache.set(String(item.id), { tags, time: Date.now() })
-                            if (this.tagCache.size > 2000) this.tagCache.delete(this.tagCache.keys().next().value)
-                        } catch (error) { console.error(`JM 列表标签加载失败 (${item.id}): ${error}`) }
+        return items.map(item => {
+            let tags = this.normalizeTags(item.tags ?? item.tag_list ?? item.tag)
+            const cached = this.tagCache.get(String(item.id))
+            if (!tags.length && cached && Date.now() - cached.time < 3600000) tags = cached.tags
+            return this.parseComic({ ...item, tags })
+        })
+    }
+
+    webHeaders = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36', 'Accept': 'text/html', 'Accept-Encoding': 'gzip, deflate' }
+    webDiscovery = null
+
+    webOrigin(value) {
+        const match = String(value || '').trim().match(/^(?:https:\/\/)?([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,})\/?$/i)
+        if (!match) throw new Error('无效的 JM 网页域名，请填写 HTTPS 域名，不包含路径')
+        return `https://${match[1].toLowerCase()}`
+    }
+
+    async webDomains() {
+        const custom = this.loadSetting('webDomain')
+        if (custom && custom.trim()) return [this.webOrigin(custom)]
+        const saved = this.loadData('webDomains') || []
+        if (saved.length && Date.now() - (this.loadData('webDomainsTime') || 0) < 86400000) return saved
+        if (this.webDiscovery) return this.webDiscovery
+        this.webDiscovery = (async () => {
+            try {
+                const response = await this.bounded(Network.get('https://jmcomicgo.org', this.webHeaders))
+                if (response.status !== 200) throw new Error(`HTTP ${response.status}`)
+                const doc = new HtmlDocument(response.body)
+                const domains = []
+                try {
+                    for (const selector of ['.china span', '.first_line span', '.second_line span', '.international span']) {
+                        for (const element of doc.querySelectorAll(selector)) {
+                            try { domains.push(this.webOrigin(element.text)) } catch (_) {}
+                        }
                     }
-                }
-                result[index] = this.parseComic({ ...item, tags })
+                } finally { doc.dispose() }
+                const unique = [...new Set(domains)]
+                if (!unique.length) throw new Error('发布页没有有效网页域名')
+                this.saveData('webDomains', unique)
+                this.saveData('webDomainsTime', Date.now())
+                return unique
+            } catch (error) {
+                if (saved.length) return saved
+                throw new Error(`JM 网页域名获取失败: ${error}`)
             }
-        }))
-        return result
+        })()
+        try { return await this.webDiscovery } finally { this.webDiscovery = null }
+    }
+
+    parseWebList(html, page) {
+        const doc = new HtmlDocument(html)
+        try {
+            const comics = []
+            for (const card of doc.querySelectorAll('.list-col')) {
+                const link = card.querySelector('a[href^="/album/"]')
+                const id = link?.attributes.href?.match(/^\/album\/(\d+)/)?.[1]
+                if (!id) continue
+                const title = card.querySelector('.video-title')?.text?.trim() || card.querySelector('img')?.attributes.title || `JM${id}`
+                const tags = [...new Set(card.querySelectorAll('.tags a, .category-icon .label-category, .category-icon .label-sub').map(e => e.text.trim()).filter(Boolean))]
+                this.tagCache.set(id, { tags, time: Date.now() })
+                if (this.tagCache.size > 2000) this.tagCache.delete(this.tagCache.keys().next().value)
+                comics.push(this.parseComic({ id, name: title, author: card.querySelector('a[href*="main_tag=2"]')?.text?.trim() || '', tags }))
+            }
+            const summary = doc.querySelector('.well.well-sm')?.text || ''
+            if (!comics.length && !/\b0\b/.test(summary)) throw new Error('网页没有可识别的漫画列表，可能需要验证或网页结构已改变')
+            let maxPage = Math.max(1, page)
+            for (const el of doc.querySelectorAll('.pagination a, .pagination option, link[rel="next"]')) {
+                const value = el.attributes.href || el.attributes.value || ''
+                const number = value.match(/[?&]page=(\d+)/)?.[1]
+                if (number) maxPage = Math.max(maxPage, Number(number))
+            }
+            const total = doc.querySelector('.well.well-sm .text-white')?.text?.replace(/[,\s+]/g, '')
+            if (/^\d+$/.test(total || '')) maxPage = Math.max(maxPage, Math.ceil(Number(total) / 80))
+            return { comics, maxPage }
+        } finally { doc.dispose() }
+    }
+
+    async loadWebList(path, sort, page, keyword, refreshed = false) {
+        const match = (sort || 'mr').match(/^(mr|mv|mp|tf)(?:_([mwt]))?$/)
+        if (!match) throw new Error('不支持的排序方式')
+        let query = `o=${match[1]}&t=${match[2] || 'a'}&page=${page}`
+        if (keyword !== undefined) query += `&main_tag=0&search_query=${encodeURIComponent(keyword.trim())}`
+        const errors = []
+        for (const domain of await this.webDomains()) {
+            try {
+                const response = await this.bounded(Network.get(`${domain}${path}?${query}`, this.webHeaders))
+                if (response.status !== 200) throw new Error(`HTTP ${response.status}`)
+                const result = this.parseWebList(response.body, page)
+                // Keep the working mirror first without changing the publication timestamp.
+                if (!this.loadSetting('webDomain')) {
+                    const domains = this.loadData('webDomains') || []
+                    this.saveData('webDomains', [domain, ...domains.filter(e => e !== domain)])
+                }
+                console.log(`JM 网页列表: ${result.comics.length} 张卡片，单页直接解析标签`)
+                return result
+            } catch (error) { errors.push(`${domain}: ${error}`) }
+        }
+        if (!refreshed && !this.loadSetting('webDomain')) {
+            this.saveData('webDomainsTime', 0)
+            return this.loadWebList(path, sort, page, keyword, true)
+        }
+        throw new Error(`JM 网页列表加载失败\n${errors.join('\n')}`)
     }
 
     /**
@@ -780,16 +875,15 @@ class JM extends ComicSource {
         load: async (category, param, options, page) => {
             if (category !== "每週必看") {
                 param ??= category
-                param = encodeURIComponent(param)
-                let res = await this.get(`${this.baseUrl}/categories/filter?o=${options[0]}&c=${param}&page=${page}`)
-                let data = JSON.parse(res)
-                let total = data.total
-                let maxPage = Math.ceil(total / 80)
-                let comics = await this.parseComics(data.content)
-                return {
-                    comics: comics,
-                    maxPage: maxPage
+                // API promotion identifiers are not website category slugs.
+                if (/^[1-9]\d*$/.test(String(param))) {
+                    const data = JSON.parse(await this.get(`${this.baseUrl}/categories/filter?o=${options[0]}&c=${encodeURIComponent(param)}&page=${page}`))
+                    return { comics: await this.parseComics(data.content), maxPage: Math.ceil(data.total / 80) }
                 }
+                const searchCategories = { another_cosplay: 'Cosplay', '3D': '3D', '禁漫漢化組': '禁漫漢化組' }
+                if (searchCategories[param]) return this.loadWebList('/search/photos', options[0], page, searchCategories[param])
+                const path = param === '0' ? '/albums' : `/albums/${encodeURIComponent(param)}`
+                return this.loadWebList(path, options[0], page)
             } else {
                 let res = await this.get(`${this.baseUrl}/week/filter?id=${options[0]}&type=${options[1]}&page=0`)
                 let data = JSON.parse(res)
@@ -876,22 +970,7 @@ class JM extends ComicSource {
          * @returns {Promise<{comics: Comic[], maxPage: number}>}
          */
         load: async (keyword, options, page) => {
-            keyword = keyword.trim()
-            keyword = encodeURIComponent(keyword)
-            keyword = keyword.replace(/%20/g, '+')
-            let url = `${this.baseUrl}/search?search_query=${keyword}&o=${options[0]}`
-            if(page > 1) {
-                url += `&page=${page}`
-            }
-            let res = await this.get(url)
-            let data = JSON.parse(res)
-            let total = data.total
-            let maxPage = Math.ceil(total / 80)
-            let comics = await this.parseComics(data.content)
-            return {
-                comics: comics,
-                maxPage: maxPage
-            }
+            return this.loadWebList('/search/photos', options[0], page, keyword)
         },
 
         // provide options for search
@@ -1276,10 +1355,10 @@ class JM extends ComicSource {
             buttonText: '查看',
             callback: () => this.showStreamResults(),
         },
-        completeListTags: {
-            title: '补全列表标签（用于显示和屏蔽，首次加载较慢）',
-            type: 'switch',
-            default: true,
+        webDomain: {
+            title: '网页列表域名（留空自动获取；分类与搜索直接读取卡片标签）',
+            type: 'input',
+            default: '',
         },
         refreshDomains: {
             title: "更新API域名",

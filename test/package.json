@@ -1,0 +1,8 @@
+{
+  "name": "pica-comic-source-tests",
+  "private": true,
+  "packageManager": "pnpm@10.30.3",
+  "devDependencies": {
+    "linkedom": "0.18.12"
+  }
+}
